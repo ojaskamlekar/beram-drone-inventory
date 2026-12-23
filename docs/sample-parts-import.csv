@@ -1,0 +1,4 @@
+name,part_code,category,unit_price,minimum_stock_level,rack_location,initial_stock,description
+HQProp 6x4x3 Durable Pair,PRP-6040-DUR,Propellers,290,15,R2-D1,24,Sample CSV import row
+T-Motor Velox V2306 1950KV,MTR-VLX-2306,Motors,1490,8,R3-D1,12,Freestyle spare motor
+GNB 6S 1100mAh 120C LiPo,BAT-6S-1100,Batteries,2650,6,R1-D1,8,High-discharge pack
