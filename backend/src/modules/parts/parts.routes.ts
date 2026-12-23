@@ -10,7 +10,6 @@ import { validateBody } from '../../middleware/validate';
 import {
   getPartStock,
   lockPartsOrdered,
-  LowStockAlertEvent,
   syncLowStockAndAutoDraft,
 } from '../../services/stockService';
 import { badRequest, notFound } from '../../utils/errors';
@@ -209,9 +208,10 @@ router.patch(
   validateBody(updatePartSchema),
   asyncHandler(async (req, res) => {
     const data = req.body as z.infer<typeof updatePartSchema>;
+    const partId = String(req.params.id);
     const { part, alert } = await withTransaction(async (client) => {
-      const lockedMap = await lockPartsOrdered(client, [req.params.id]);
-      if (!lockedMap.has(req.params.id)) {
+      const lockedMap = await lockPartsOrdered(client, [partId]);
+      if (!lockedMap.has(partId)) {
         throw notFound('Part not found');
       }
 
@@ -241,9 +241,9 @@ router.patch(
         }
       }
 
-      let updated = lockedMap.get(req.params.id)!;
+      let updated = lockedMap.get(partId)!;
       if (fields.length > 0) {
-        values.push(req.params.id);
+        values.push(partId);
         const updRes = await client.query(
           `UPDATE parts SET ${fields.join(', ')}, updated_at = NOW()
            WHERE id = $${values.length}
