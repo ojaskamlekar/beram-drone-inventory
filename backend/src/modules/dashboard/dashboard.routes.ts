@@ -17,6 +17,7 @@ router.get(
       categoryValueRes,
       countsRes,
       recentLedgerRes,
+      blockedBatteriesRes,
     ] = await Promise.all([
       query<{ total_stock_value: string; total_units: number; total_parts: number }>(
         `SELECT COALESCE(SUM(GREATEST(COALESCE(ps.current_stock, 0), 0) * p.unit_price), 0)::NUMERIC(14,2) AS total_stock_value,
@@ -47,15 +48,30 @@ router.get(
         `SELECT pr.id, pr.request_number, pr.status, pr.reason, pr.created_at,
                 d.drone_id AS drone_code, d.model AS drone_model,
                 u.name AS requested_by_name,
-                COALESCE(SUM(pri.quantity_requested), 0)::INTEGER AS total_units
+                COALESCE(SUM(pri.quantity_requested), 0)::INTEGER AS total_units,
+                COALESCE(
+                  json_agg(
+                    json_build_object(
+                      'part_id', p.id,
+                      'part_code', p.part_code,
+                      'part_name', p.name,
+                      'rack_location', p.rack_location,
+                      'quantity_requested', pri.quantity_requested,
+                      'current_stock', COALESCE(ps.current_stock, 0)
+                    ) ORDER BY p.part_code
+                  ) FILTER (WHERE pri.id IS NOT NULL),
+                  '[]'::json
+                ) AS items
          FROM part_requests pr
          JOIN drones d ON d.id = pr.drone_id
          JOIN users u ON u.id = pr.requested_by
          LEFT JOIN part_request_items pri ON pri.part_request_id = pr.id
+         LEFT JOIN parts p ON p.id = pri.part_id
+         LEFT JOIN part_stock_view ps ON ps.part_id = p.id
          WHERE pr.status IN ('pending', 'approved')
            ${req.user!.role === 'technician' ? `AND pr.requested_by = $1` : ''}
          GROUP BY pr.id, d.drone_id, d.model, u.name
-         ORDER BY CASE WHEN pr.status = 'pending' THEN 0 ELSE 1 END, pr.created_at DESC
+         ORDER BY CASE WHEN pr.status = 'approved' THEN 0 ELSE 1 END, pr.created_at DESC
          LIMIT 12`,
         req.user!.role === 'technician' ? [req.user!.id] : []
       ),
@@ -85,7 +101,9 @@ router.get(
         open_pos: number;
         draft_pos: number;
         total_drones: number;
+        flight_ready_drones: number;
         blocked_batteries: number;
+        ledger_entries_count: number;
         pending_requests_count: number;
         approved_requests_count: number;
       }>(
@@ -93,7 +111,9 @@ router.get(
            (SELECT COUNT(*)::INTEGER FROM purchase_orders WHERE status IN ('draft','ordered','partly_received')) AS open_pos,
            (SELECT COUNT(*)::INTEGER FROM purchase_orders WHERE status = 'draft') AS draft_pos,
            (SELECT COUNT(*)::INTEGER FROM drones) AS total_drones,
+           (SELECT COUNT(*)::INTEGER FROM drones WHERE status = 'active') AS flight_ready_drones,
            (SELECT COUNT(*)::INTEGER FROM battery_units WHERE cycle_count > 300 AND status <> 'retired') AS blocked_batteries,
+           (SELECT COUNT(*)::INTEGER FROM stock_ledger) AS ledger_entries_count,
            (SELECT COUNT(*)::INTEGER FROM part_requests WHERE status = 'pending') AS pending_requests_count,
            (SELECT COUNT(*)::INTEGER FROM part_requests WHERE status = 'approved') AS approved_requests_count`
       ),
@@ -108,6 +128,17 @@ router.get(
          LEFT JOIN users u ON u.id = sl.performed_by
          ORDER BY sl.created_at DESC, sl.id DESC
          LIMIT 8`
+      ),
+      query(
+        `SELECT bu.id, bu.serial_number, bu.cycle_count, bu.status,
+                p.part_code, p.rack_location,
+                d.drone_id AS drone_code
+         FROM battery_units bu
+         JOIN parts p ON p.id = bu.part_id
+         LEFT JOIN drones d ON d.id = bu.drone_id
+         WHERE bu.cycle_count > 300 AND bu.status <> 'retired'
+         ORDER BY bu.cycle_count DESC, bu.serial_number ASC
+         LIMIT 6`
       ),
     ]);
 
@@ -127,6 +158,7 @@ router.get(
         stock_value: Number(r.stock_value),
       })),
       recent_ledger: recentLedgerRes.rows,
+      blocked_battery_units: blockedBatteriesRes.rows,
     });
   })
 );

@@ -2,40 +2,42 @@ import React from 'react';
 
 const STYLES: Record<string, string> = {
   // PO statuses
-  draft: 'bg-slate-100 text-slate-700 border-slate-200',
-  ordered: 'bg-sky-50 text-sky-700 border-sky-200',
-  partly_received: 'bg-amber-50 text-amber-800 border-amber-200',
-  received: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  cancelled: 'bg-rose-50 text-rose-700 border-rose-200',
+  draft: 'bg-surface-container-low text-on-surface-variant',
+  ordered: 'bg-secondary-container text-on-secondary-container',
+  partly_received: 'bg-warning-container text-on-warning-container',
+  received: 'bg-success-container text-on-success-container',
+  cancelled: 'bg-error-container text-on-error-container',
   // Request statuses
-  pending: 'bg-amber-50 text-amber-800 border-amber-200',
-  approved: 'bg-sky-50 text-sky-700 border-sky-200',
-  issued: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  rejected: 'bg-rose-50 text-rose-700 border-rose-200',
+  pending: 'bg-warning-container text-on-warning-container',
+  approved: 'bg-success-container text-on-success-container',
+  issued: 'bg-secondary-container text-on-secondary-container',
+  rejected: 'bg-error-container text-on-error-container',
   // Ledger types
-  IN: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  OUT: 'bg-rose-50 text-rose-700 border-rose-200',
-  ADJUST: 'bg-amber-50 text-amber-800 border-amber-200',
+  IN: 'bg-success-container text-on-success-container font-mono',
+  OUT: 'bg-error-container text-on-error-container font-mono',
+  ADJUST: 'bg-warning-container text-on-warning-container font-mono',
   // Drone / Battery
-  active: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  maintenance: 'bg-amber-50 text-amber-800 border-amber-200',
-  building: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-  retired: 'bg-slate-100 text-slate-600 border-slate-200',
-  in_stock: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  active: 'bg-success-container text-on-success-container',
+  maintenance: 'bg-warning-container text-on-warning-container',
+  building: 'bg-secondary-container text-on-secondary-container',
+  retired: 'bg-surface-container text-on-surface-variant',
+  in_stock: 'bg-success-container text-on-success-container',
 };
 
 export const StatusBadge: React.FC<{ status: string; className?: string }> = ({
   status,
   className = '',
 }) => {
-  const style = STYLES[status] || 'bg-slate-100 text-slate-700 border-slate-200';
-  const label = status === 'IN' || status === 'OUT' || status === 'ADJUST'
-    ? status
-    : status.replace(/_/g, ' ');
+  const style = STYLES[status] || 'bg-surface-container-low text-on-surface-variant';
+  const label =
+    status === 'IN' || status === 'OUT' || status === 'ADJUST'
+      ? status
+      : status.replace(/_/g, ' ');
 
   return (
     <span
-      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize whitespace-nowrap ${style} ${className}`}
+      role="status"
+      className={`inline-flex items-center rounded-full px-2.5 py-0.5 font-label text-label-sm uppercase whitespace-nowrap ${style} ${className}`}
     >
       {label}
     </span>

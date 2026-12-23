@@ -197,7 +197,9 @@ export interface DashboardData {
     open_pos: number;
     draft_pos: number;
     total_drones: number;
+    flight_ready_drones: number;
     blocked_batteries: number;
+    ledger_entries_count: number;
     pending_requests_count: number;
     approved_requests_count: number;
   };
@@ -223,6 +225,14 @@ export interface DashboardData {
     drone_model: string;
     requested_by_name: string;
     total_units: number;
+    items: Array<{
+      part_id: string;
+      part_code: string;
+      part_name: string;
+      rack_location: string;
+      quantity_requested: number;
+      current_stock: number;
+    }>;
   }>;
   top_used_this_month: Array<{
     id: string;
@@ -249,5 +259,14 @@ export interface DashboardData {
     part_name: string;
     drone_code: string | null;
     performed_by_name: string | null;
+  }>;
+  blocked_battery_units: Array<{
+    id: string;
+    serial_number: string;
+    cycle_count: number;
+    status: string;
+    part_code: string;
+    rack_location: string;
+    drone_code: string | null;
   }>;
 }
