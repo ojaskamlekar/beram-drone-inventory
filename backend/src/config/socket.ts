@@ -12,7 +12,8 @@ export type InventoryEventName =
   | 'alert:low_stock'
   | 'battery:updated'
   | 'drone:updated'
-  | 'supplier:updated';
+  | 'supplier:updated'
+  | 'audit:created';
 
 export function initSocket(server: HttpServer): SocketIOServer {
   io = new SocketIOServer(server, {

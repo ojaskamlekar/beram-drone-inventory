@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { query } from '../../config/db';
+import { query, withTransaction } from '../../config/db';
 import { emitEvent } from '../../config/socket';
 import { requireAuth, requireRole } from '../../middleware/auth';
 import { asyncHandler } from '../../middleware/errorHandler';
 import { validateBody } from '../../middleware/validate';
+import { actorFromReq, diffFields, emitAuditEvent, logAudit } from '../../services/auditService';
 import { notFound } from '../../utils/errors';
 
 const router = Router();
@@ -136,14 +137,28 @@ router.post(
   validateBody(createDroneSchema),
   asyncHandler(async (req, res) => {
     const data = req.body as z.infer<typeof createDroneSchema>;
-    const result = await query(
-      `INSERT INTO drones (drone_id, model, status, notes)
-       VALUES ($1, $2, $3, $4)
-       RETURNING *`,
-      [data.drone_id.toUpperCase(), data.model, data.status, data.notes || null]
-    );
-    emitEvent('drone:updated', { droneId: result.rows[0].id });
-    res.status(201).json({ drone: result.rows[0] });
+    const drone = await withTransaction(async (client) => {
+      const result = await client.query(
+        `INSERT INTO drones (drone_id, model, status, notes)
+         VALUES ($1, $2, $3, $4)
+         RETURNING *`,
+        [data.drone_id.toUpperCase(), data.model, data.status, data.notes || null]
+      );
+      const created = result.rows[0];
+      await logAudit(client, {
+        actor: actorFromReq(req),
+        action: 'drone.created',
+        entityType: 'drone',
+        entityId: created.id,
+        entityLabel: created.drone_id,
+        summary: `Added drone ${created.drone_id} (${created.model})`,
+        metadata: { drone_id: created.drone_id, model: created.model, status: created.status },
+      });
+      return created;
+    });
+    emitEvent('drone:updated', { droneId: drone.id });
+    emitAuditEvent('drone.created', 'drone');
+    res.status(201).json({ drone });
   })
 );
 
@@ -167,23 +182,42 @@ router.patch(
       }
     }
 
-    if (fields.length === 0) {
-      const existing = await query(`SELECT * FROM drones WHERE id = $1`, [req.params.id]);
-      if (!existing.rows[0]) throw notFound('Drone not found');
-      res.json({ drone: existing.rows[0] });
-      return;
-    }
+    const { drone, changed } = await withTransaction(async (client) => {
+      const existingRes = await client.query(`SELECT * FROM drones WHERE id = $1 FOR UPDATE`, [req.params.id]);
+      const before = existingRes.rows[0];
+      if (!before) throw notFound('Drone not found');
 
-    values.push(req.params.id);
-    const result = await query(
-      `UPDATE drones SET ${fields.join(', ')}, updated_at = NOW()
-       WHERE id = $${values.length}
-       RETURNING *`,
-      values
-    );
-    if (!result.rows[0]) throw notFound('Drone not found');
-    emitEvent('drone:updated', { droneId: result.rows[0].id });
-    res.json({ drone: result.rows[0] });
+      if (fields.length === 0) {
+        return { drone: before, changed: false };
+      }
+
+      values.push(req.params.id);
+      const result = await client.query(
+        `UPDATE drones SET ${fields.join(', ')}, updated_at = NOW()
+         WHERE id = $${values.length}
+         RETURNING *`,
+        values
+      );
+      const after = result.rows[0];
+      const changes = diffFields(before, after, ['drone_id', 'model', 'status', 'notes']);
+      if (Object.keys(changes).length > 0) {
+        await logAudit(client, {
+          actor: actorFromReq(req),
+          action: 'drone.updated',
+          entityType: 'drone',
+          entityId: after.id,
+          entityLabel: after.drone_id,
+          summary: `Updated drone ${after.drone_id} (${Object.keys(changes).join(', ')})`,
+          metadata: { changes },
+        });
+        return { drone: after, changed: true };
+      }
+      return { drone: after, changed: false };
+    });
+
+    emitEvent('drone:updated', { droneId: drone.id });
+    if (changed) emitAuditEvent('drone.updated', 'drone');
+    res.json({ drone });
   })
 );
 

@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { query } from '../../config/db';
+import { query, withTransaction } from '../../config/db';
 import { emitEvent } from '../../config/socket';
 import { requireAuth, requireRole } from '../../middleware/auth';
 import { asyncHandler } from '../../middleware/errorHandler';
 import { validateBody } from '../../middleware/validate';
+import { actorFromReq, diffFields, emitAuditEvent, logAudit } from '../../services/auditService';
 import { badRequest, notFound } from '../../utils/errors';
 
 const router = Router();
@@ -85,18 +86,32 @@ router.post(
       throw badRequest('Battery serial numbers can only be registered for parts in the Batteries category');
     }
 
-    const result = await query(
-      `INSERT INTO battery_units (part_id, serial_number, cycle_count, status, notes)
-       VALUES ($1, $2, $3, 'in_stock', $4)
-       RETURNING *`,
-      [data.part_id, data.serial_number.toUpperCase(), data.cycle_count, data.notes || null]
-    );
+    const battery = await withTransaction(async (client) => {
+      const result = await client.query(
+        `INSERT INTO battery_units (part_id, serial_number, cycle_count, status, notes)
+         VALUES ($1, $2, $3, 'in_stock', $4)
+         RETURNING *`,
+        [data.part_id, data.serial_number.toUpperCase(), data.cycle_count, data.notes || null]
+      );
+      const created = result.rows[0];
+      await logAudit(client, {
+        actor: actorFromReq(req),
+        action: 'battery.created',
+        entityType: 'battery',
+        entityId: created.id,
+        entityLabel: created.serial_number,
+        summary: `Registered battery pack ${created.serial_number} (${created.cycle_count} cycles)`,
+        metadata: { part_id: created.part_id, serial_number: created.serial_number, cycle_count: created.cycle_count },
+      });
+      return created;
+    });
 
-    emitEvent('battery:updated', { batteryId: result.rows[0].id, partId: data.part_id });
+    emitEvent('battery:updated', { batteryId: battery.id, partId: data.part_id });
+    emitAuditEvent('battery.created', 'battery');
     res.status(201).json({
       battery: {
-        ...result.rows[0],
-        is_blocked: result.rows[0].cycle_count > MAX_BATTERY_CYCLES,
+        ...battery,
+        is_blocked: battery.cycle_count > MAX_BATTERY_CYCLES,
       },
     });
   })
@@ -121,32 +136,50 @@ router.patch(
       fields.push(`drone_id = NULL`);
     }
 
-    if (fields.length === 0) {
-      const existing = await query(`SELECT * FROM battery_units WHERE id = $1`, [req.params.id]);
-      if (!existing.rows[0]) throw notFound('Battery unit not found');
-      res.json({ battery: existing.rows[0] });
-      return;
-    }
+    const { battery, changed } = await withTransaction(async (client) => {
+      const existingRes = await client.query(`SELECT * FROM battery_units WHERE id = $1 FOR UPDATE`, [req.params.id]);
+      const before = existingRes.rows[0];
+      if (!before) throw notFound('Battery unit not found');
 
-    values.push(req.params.id);
-    const result = await query(
-      `UPDATE battery_units SET ${fields.join(', ')}, updated_at = NOW()
-       WHERE id = $${values.length}
-       RETURNING *`,
-      values
-    );
-    if (!result.rows[0]) throw notFound('Battery unit not found');
+      if (fields.length === 0) {
+        return { battery: before, changed: false };
+      }
+
+      values.push(req.params.id);
+      const result = await client.query(
+        `UPDATE battery_units SET ${fields.join(', ')}, updated_at = NOW()
+         WHERE id = $${values.length}
+         RETURNING *`,
+        values
+      );
+      const after = result.rows[0];
+      const changes = diffFields(before, after, ['cycle_count', 'status', 'drone_id', 'notes']);
+      if (Object.keys(changes).length > 0) {
+        await logAudit(client, {
+          actor: actorFromReq(req),
+          action: 'battery.updated',
+          entityType: 'battery',
+          entityId: after.id,
+          entityLabel: after.serial_number,
+          summary: `Updated battery ${after.serial_number} (${Object.keys(changes).join(', ')})`,
+          metadata: { changes },
+        });
+        return { battery: after, changed: true };
+      }
+      return { battery: after, changed: false };
+    });
 
     emitEvent('battery:updated', {
-      batteryId: result.rows[0].id,
-      partId: result.rows[0].part_id,
-      cycleCount: result.rows[0].cycle_count,
+      batteryId: battery.id,
+      partId: battery.part_id,
+      cycleCount: battery.cycle_count,
     });
+    if (changed) emitAuditEvent('battery.updated', 'battery');
 
     res.json({
       battery: {
-        ...result.rows[0],
-        is_blocked: result.rows[0].cycle_count > MAX_BATTERY_CYCLES,
+        ...battery,
+        is_blocked: battery.cycle_count > MAX_BATTERY_CYCLES,
       },
     });
   })

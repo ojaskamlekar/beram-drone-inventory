@@ -16,12 +16,14 @@ let droneId = '';
 async function resetDb() {
   await runMigrations();
   await pool.query('ALTER TABLE stock_ledger DISABLE TRIGGER trg_stock_ledger_immutable');
+  await pool.query('ALTER TABLE audit_logs DISABLE TRIGGER trg_audit_logs_immutable');
   await pool.query(`
-    TRUNCATE stock_ledger, part_request_items, part_requests,
+    TRUNCATE audit_logs, stock_ledger, part_request_items, part_requests,
              purchase_order_items, purchase_orders, battery_units,
              parts, drones, suppliers, users RESTART IDENTITY CASCADE
   `);
   await pool.query('ALTER TABLE stock_ledger ENABLE TRIGGER trg_stock_ledger_immutable');
+  await pool.query('ALTER TABLE audit_logs ENABLE TRIGGER trg_audit_logs_immutable');
   await pool.query('ALTER SEQUENCE seq_po_number RESTART WITH 1001');
   await pool.query('ALTER SEQUENCE seq_request_number RESTART WITH 1001');
 
@@ -427,5 +429,57 @@ describe('BeRam Drone Parts Inventory System — Integration Tests', () => {
     expect(exp.status).toBe(200);
     expect(exp.text).toContain('PRP-CSV1');
     expect(exp.text).toContain('15');
+  });
+
+  it('records immutable audit logs for logins, edits, approvals, cancellations, and blocks tampering', async () => {
+    // Technician is forbidden from reading system-wide audit logs -> 403
+    const techAudit = await request(app)
+      .get('/api/audit-logs')
+      .set('Authorization', `Bearer ${techToken}`);
+    expect(techAudit.status).toBe(403);
+
+    // Failed login is logged without ever storing the password
+    const badLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'manager@test.local', password: 'WrongPassword!' });
+    expect(badLogin.status).toBe(401);
+
+    // Supplier edit captures before/after diff
+    const editSup = await request(app)
+      .patch(`/api/suppliers/${supplierId}`)
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ lead_time_days: 9, contact_name: 'Riya Patel' });
+    expect(editSup.status).toBe(200);
+
+    // Admin fetches audit logs and verifies events + zero password leak
+    const logsRes = await request(app)
+      .get('/api/audit-logs?limit=100')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(logsRes.status).toBe(200);
+    const logs = logsRes.body.logs as Array<{ action: string; metadata: Record<string, unknown>; actor_email: string }>;
+    const actions = new Set(logs.map((l) => l.action));
+    expect(actions.has('auth.login')).toBe(true);
+    expect(actions.has('auth.login_failed')).toBe(true);
+    expect(actions.has('supplier.updated')).toBe(true);
+    expect(actions.has('po.cancelled')).toBe(true);
+    expect(actions.has('po.received')).toBe(true);
+    expect(actions.has('request.approved')).toBe(true);
+    expect(actions.has('request.issued')).toBe(true);
+    expect(actions.has('po.auto_draft_created')).toBe(true);
+    expect(actions.has('ledger.adjusted')).toBe(true);
+    expect(actions.has('report.exported')).toBe(true);
+
+    // Supplier diff metadata recorded
+    const supUpdateLog = logs.find((l) => l.action === 'supplier.updated');
+    expect(supUpdateLog?.metadata).toHaveProperty('changes');
+    expect(JSON.stringify(logs)).not.toContain('WrongPassword!');
+
+    // DB immutability trigger blocks UPDATE and DELETE on audit_logs
+    await expect(
+      pool.query(`UPDATE audit_logs SET summary = 'tampered' WHERE id = (SELECT id FROM audit_logs LIMIT 1)`)
+    ).rejects.toThrow(/immutable/i);
+    await expect(
+      pool.query(`DELETE FROM audit_logs WHERE id = (SELECT id FROM audit_logs LIMIT 1)`)
+    ).rejects.toThrow(/immutable/i);
   });
 });

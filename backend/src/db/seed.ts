@@ -131,14 +131,16 @@ async function seed() {
     if (RESET) {
       console.log('Resetting existing data...');
       await client.query('BEGIN');
-      // Temporarily disable immutability trigger ONLY for explicit --reset seed wipe
+      // Temporarily disable immutability triggers ONLY for explicit --reset seed wipe
       await client.query('ALTER TABLE stock_ledger DISABLE TRIGGER trg_stock_ledger_immutable');
+      await client.query('ALTER TABLE audit_logs DISABLE TRIGGER trg_audit_logs_immutable');
       await client.query(`
-        TRUNCATE stock_ledger, part_request_items, part_requests,
+        TRUNCATE audit_logs, stock_ledger, part_request_items, part_requests,
                  purchase_order_items, purchase_orders, battery_units,
                  parts, drones, suppliers, users RESTART IDENTITY CASCADE
       `);
       await client.query('ALTER TABLE stock_ledger ENABLE TRIGGER trg_stock_ledger_immutable');
+      await client.query('ALTER TABLE audit_logs ENABLE TRIGGER trg_audit_logs_immutable');
       await client.query('ALTER SEQUENCE seq_po_number RESTART WITH 1001');
       await client.query('ALTER SEQUENCE seq_request_number RESTART WITH 1001');
       await client.query('COMMIT');
@@ -608,8 +610,23 @@ async function seed() {
       [pr5.rows[0].id, partMap.get('CAM-THM-640')!.id]
     );
 
-    // Unused adminId warning suppressor: store an audit check log
-    void adminId;
+    // 14. Baseline Activity Audit Log entries matching seeded events
+    const seedAudits = [
+      { actorId: adminId, name: 'Arjun Admin', email: 'admin@beram.local', role: 'admin', action: 'auth.login', entityType: 'auth', entityId: adminId, label: 'admin@beram.local', summary: 'Arjun Admin signed in as admin', meta: { email: 'admin@beram.local', role: 'admin' }, days: 5 },
+      { actorId: adminId, name: 'Arjun Admin', email: 'admin@beram.local', role: 'admin', action: 'part.csv_imported', entityType: 'part', entityId: null, label: `${PARTS.length} part(s)`, summary: `Initial catalog seeded with ${PARTS.length} parts across 6 categories`, meta: { imported_count: PARTS.length, categories: 6 }, days: 5 },
+      { actorId: managerId, name: 'Priya Store Manager', email: 'manager@beram.local', role: 'store_manager', action: 'po.cancelled', entityType: 'purchase_order', entityId: poCanRes.rows[0].id, label: 'PO-AUTO-CAN', summary: 'Cancelled sample frame PO before dispatch — switched frame revision', meta: { from_status: 'ordered', to_status: 'cancelled' }, days: 10 },
+      { actorId: managerId, name: 'Priya Store Manager', email: 'manager@beram.local', role: 'store_manager', action: 'po.received', entityType: 'purchase_order', entityId: poPartRes.rows[0].id, label: poPartNum, summary: `Received 40 unit(s) on ${poPartNum} (partly_received)`, meta: { from_status: 'ordered', to_status: 'partly_received', total_received_now: 40 }, days: 2 },
+      { actorId: techId, name: 'Karthik Technician', email: 'tech@beram.local', role: 'technician', action: 'request.created', entityType: 'part_request', entityId: pr1.rows[0].id, label: 'REQ-1001', summary: 'Submitted REQ-1001 (repair, 2 part(s))', meta: { reason: 'repair', item_count: 2 }, days: 0 },
+      { actorId: managerId, name: 'Priya Store Manager', email: 'manager@beram.local', role: 'store_manager', action: 'request.approved', entityType: 'part_request', entityId: pr3.rows[0].id, label: 'REQ-1003', summary: 'Approved REQ-1003 (pending → approved)', meta: { from_status: 'pending', to_status: 'approved' }, days: 0 },
+      { actorId: managerId, name: 'Priya Store Manager', email: 'manager@beram.local', role: 'store_manager', action: 'request.rejected', entityType: 'part_request', entityId: pr5.rows[0].id, label: 'REQ-1005', summary: 'Rejected REQ-1005: Thermal core reserved for scheduled solar inspection DRN-005 this week.', meta: { from_status: 'pending', to_status: 'rejected', rejection_reason: 'Thermal core reserved for scheduled solar inspection DRN-005 this week.' }, days: 2 },
+    ];
+    for (const a of seedAudits) {
+      await client.query(
+        `INSERT INTO audit_logs (actor_id, actor_name, actor_email, actor_role, action, entity_type, entity_id, entity_label, summary, metadata, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11)`,
+        [a.actorId, a.name, a.email, a.role, a.action, a.entityType, a.entityId, a.label, a.summary, JSON.stringify(a.meta), daysAgo(a.days, 11)]
+      );
+    }
 
     await client.query('COMMIT');
     console.log(

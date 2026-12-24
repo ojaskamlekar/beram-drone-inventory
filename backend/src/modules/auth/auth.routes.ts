@@ -7,6 +7,7 @@ import { env } from '../../config/env';
 import { requireAuth } from '../../middleware/auth';
 import { asyncHandler } from '../../middleware/errorHandler';
 import { validateBody } from '../../middleware/validate';
+import { extractIp, logAudit } from '../../services/auditService';
 import { unauthorized } from '../../utils/errors';
 
 const router = Router();
@@ -34,11 +35,28 @@ router.post(
 
     const user = result.rows[0];
     if (!user) {
+      await logAudit(null, {
+        actor: { id: null, name: null, email: email.toLowerCase(), role: null, ip: extractIp(req) },
+        action: 'auth.login_failed',
+        entityType: 'auth',
+        entityLabel: email.toLowerCase(),
+        summary: `Failed login attempt for ${email.toLowerCase()} (unknown email)`,
+        metadata: { email: email.toLowerCase(), reason: 'unknown_email' },
+      });
       throw unauthorized('Invalid email or password');
     }
 
     const valid = await bcrypt.compare(password, user.password_hash);
     if (!valid) {
+      await logAudit(null, {
+        actor: { id: user.id, name: user.name, email: user.email, role: user.role, ip: extractIp(req) },
+        action: 'auth.login_failed',
+        entityType: 'auth',
+        entityId: user.id,
+        entityLabel: user.email,
+        summary: `Failed login attempt for ${user.name} (${user.email})`,
+        metadata: { email: user.email, reason: 'invalid_password' },
+      });
       throw unauthorized('Invalid email or password');
     }
 
@@ -47,6 +65,16 @@ router.post(
       env.JWT_SECRET,
       { expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] }
     );
+
+    await logAudit(null, {
+      actor: { id: user.id, name: user.name, email: user.email, role: user.role, ip: extractIp(req) },
+      action: 'auth.login',
+      entityType: 'auth',
+      entityId: user.id,
+      entityLabel: user.email,
+      summary: `${user.name} signed in as ${user.role}`,
+      metadata: { email: user.email, role: user.role },
+    });
 
     res.json({
       token,

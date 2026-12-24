@@ -12,6 +12,7 @@ import {
   nextPoNumber,
   syncLowStockAndAutoDraft,
 } from '../../services/stockService';
+import { actorFromReq, emitAuditEvent, logAudit } from '../../services/auditService';
 import { badRequest, conflict, notFound } from '../../utils/errors';
 
 const router = Router();
@@ -191,10 +192,20 @@ router.post(
         );
       }
 
+      await logAudit(client, {
+        actor: actorFromReq(req),
+        action: 'po.created',
+        entityType: 'purchase_order',
+        entityId: po.id,
+        entityLabel: po.po_number,
+        summary: `Created draft ${po.po_number} (${data.items.length} line item(s))`,
+        metadata: { supplier_id: data.supplier_id, item_count: data.items.length, notes: data.notes || null },
+      });
       return po;
     });
 
     emitEvent('po:updated', { poId: createdPo.id, status: createdPo.status });
+    emitAuditEvent('po.created', 'purchase_order');
     res.status(201).json({ purchase_order: createdPo });
   })
 );
@@ -241,10 +252,21 @@ router.patch(
          RETURNING *`,
         [data.supplier_id ?? null, data.notes !== undefined, data.notes ?? null, po.id]
       );
-      return updRes.rows[0];
+      const updated = updRes.rows[0];
+      await logAudit(client, {
+        actor: actorFromReq(req),
+        action: 'po.updated',
+        entityType: 'purchase_order',
+        entityId: updated.id,
+        entityLabel: updated.po_number,
+        summary: `Edited draft ${updated.po_number}`,
+        metadata: { updated_items: Boolean(data.items), supplier_id: updated.supplier_id, notes: updated.notes },
+      });
+      return updated;
     });
 
     emitEvent('po:updated', { poId: updatedPo.id, status: updatedPo.status });
+    emitAuditEvent('po.updated', 'purchase_order');
     res.json({ purchase_order: updatedPo });
   })
 );
@@ -284,10 +306,21 @@ router.post(
          RETURNING *`,
         [po.id]
       );
-      return updRes.rows[0];
+      const updated = updRes.rows[0];
+      await logAudit(client, {
+        actor: actorFromReq(req),
+        action: 'po.ordered',
+        entityType: 'purchase_order',
+        entityId: updated.id,
+        entityLabel: updated.po_number,
+        summary: `Placed order for ${updated.po_number} (draft → ordered)`,
+        metadata: { from_status: 'draft', to_status: 'ordered' },
+      });
+      return updated;
     });
 
     emitEvent('po:updated', { poId: updatedPo.id, status: 'ordered' });
+    emitAuditEvent('po.ordered', 'purchase_order');
     res.json({ purchase_order: updatedPo });
   })
 );
@@ -319,10 +352,21 @@ router.post(
          RETURNING *`,
         [po.id]
       );
-      return updRes.rows[0];
+      const updated = updRes.rows[0];
+      await logAudit(client, {
+        actor: actorFromReq(req),
+        action: 'po.cancelled',
+        entityType: 'purchase_order',
+        entityId: updated.id,
+        entityLabel: updated.po_number,
+        summary: `Cancelled ${updated.po_number} (from ${po.status})`,
+        metadata: { from_status: po.status, to_status: 'cancelled' },
+      });
+      return updated;
     });
 
     emitEvent('po:updated', { poId: updatedPo.id, status: 'cancelled' });
+    emitAuditEvent('po.cancelled', 'purchase_order');
     res.json({ purchase_order: updatedPo });
   })
 );
@@ -457,6 +501,26 @@ router.post(
         [nextStatus, po.id]
       );
 
+      const totalAdded = incomingItems.reduce((sum, i) => sum + i.quantity_received, 0);
+      await logAudit(client, {
+        actor: actorFromReq(req),
+        action: 'po.received',
+        entityType: 'purchase_order',
+        entityId: po.id,
+        entityLabel: po.po_number,
+        summary: `Received ${totalAdded} unit(s) on ${po.po_number} (${nextStatus})`,
+        metadata: {
+          from_status: po.status,
+          to_status: nextStatus,
+          total_received_now: totalAdded,
+          items: incomingItems.map((i) => ({
+            part_code: lockedParts.get(i.part_id)?.part_code ?? i.part_id,
+            quantity_received: i.quantity_received,
+          })),
+          notes: notes || null,
+        },
+      });
+
       return {
         purchase_order: updPoRes.rows[0],
         ledger_entries: ledgerEntries,
@@ -469,6 +533,7 @@ router.post(
       poId: result.purchase_order.id,
       status: result.purchase_order.status,
     });
+    emitAuditEvent('po.received', 'purchase_order');
 
     res.json({
       purchase_order: result.purchase_order,

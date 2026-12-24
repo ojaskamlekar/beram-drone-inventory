@@ -3,6 +3,7 @@ import { stringify } from 'csv-stringify/sync';
 import { query } from '../../config/db';
 import { requireAuth, requireRole } from '../../middleware/auth';
 import { asyncHandler } from '../../middleware/errorHandler';
+import { actorFromReq, logAudit } from '../../services/auditService';
 
 const router = Router();
 router.use(requireAuth);
@@ -13,7 +14,7 @@ router.use(requireAuth);
 router.get(
   '/stock.csv',
   requireRole('admin', 'store_manager'),
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
     const result = await query(
       `SELECT p.part_code,
               p.name,
@@ -48,6 +49,14 @@ router.get(
     });
 
     const stamp = new Date().toISOString().slice(0, 10);
+    await logAudit(null, {
+      actor: actorFromReq(req),
+      action: 'report.exported',
+      entityType: 'report',
+      entityLabel: `beram-stock-report-${stamp}.csv`,
+      summary: `Exported stock report CSV (${result.rows.length} parts)`,
+      metadata: { row_count: result.rows.length, format: 'csv' },
+    });
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="beram-stock-report-${stamp}.csv"`);
     res.send(csv);

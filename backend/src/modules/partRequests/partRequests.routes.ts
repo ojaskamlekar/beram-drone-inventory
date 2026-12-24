@@ -13,6 +13,7 @@ import {
   nextRequestNumber,
   syncLowStockAndAutoDraft,
 } from '../../services/stockService';
+import { actorFromReq, emitAuditEvent, logAudit } from '../../services/auditService';
 import { badRequest, conflict, forbidden, notFound } from '../../utils/errors';
 
 const router = Router();
@@ -194,10 +195,20 @@ router.post(
           [pr.id, item.part_id, item.quantity_requested]
         );
       }
+      await logAudit(client, {
+        actor: actorFromReq(req),
+        action: 'request.created',
+        entityType: 'part_request',
+        entityId: pr.id,
+        entityLabel: pr.request_number,
+        summary: `Submitted ${pr.request_number} (${data.reason}, ${data.items.length} part(s))`,
+        metadata: { drone_id: data.drone_id, reason: data.reason, item_count: data.items.length, notes: data.notes || null },
+      });
       return pr;
     });
 
     emitEvent('request:updated', { requestId: created.id, status: 'pending' });
+    emitAuditEvent('request.created', 'part_request');
     res.status(201).json({ part_request: created });
   })
 );
@@ -229,10 +240,21 @@ router.post(
          RETURNING *`,
         [req.user!.id, pr.id]
       );
-      return updRes.rows[0];
+      const updated = updRes.rows[0];
+      await logAudit(client, {
+        actor: actorFromReq(req),
+        action: 'request.approved',
+        entityType: 'part_request',
+        entityId: updated.id,
+        entityLabel: updated.request_number,
+        summary: `Approved ${updated.request_number} (pending → approved)`,
+        metadata: { from_status: 'pending', to_status: 'approved' },
+      });
+      return updated;
     });
 
     emitEvent('request:updated', { requestId: updated.id, status: 'approved' });
+    emitAuditEvent('request.approved', 'part_request');
     res.json({ part_request: updated });
   })
 );
@@ -271,10 +293,21 @@ router.post(
          RETURNING *`,
         [reason.trim(), req.user!.id, pr.id]
       );
-      return updRes.rows[0];
+      const updated = updRes.rows[0];
+      await logAudit(client, {
+        actor: actorFromReq(req),
+        action: 'request.rejected',
+        entityType: 'part_request',
+        entityId: updated.id,
+        entityLabel: updated.request_number,
+        summary: `Rejected ${updated.request_number}: ${reason.trim()}`,
+        metadata: { from_status: pr.status, to_status: 'rejected', rejection_reason: reason.trim() },
+      });
+      return updated;
     });
 
     emitEvent('request:updated', { requestId: updated.id, status: 'rejected' });
+    emitAuditEvent('request.rejected', 'part_request');
     res.json({ part_request: updated });
   })
 );
@@ -499,6 +532,33 @@ router.post(
         [req.user!.id, pr.id]
       );
 
+      const issuedItemsMeta = itemsRes.rows.map((i) => ({
+        part_code: lockedParts.get(i.part_id)?.part_code ?? i.part_id,
+        quantity: i.quantity_requested,
+      }));
+      await logAudit(client, {
+        actor: actorFromReq(req),
+        action: 'request.issued',
+        entityType: 'part_request',
+        entityId: pr.id,
+        entityLabel: pr.request_number,
+        summary: `Issued ${pr.request_number} (${issuedItemsMeta.reduce((s, x) => s + x.quantity, 0)} unit(s))`,
+        metadata: { from_status: 'approved', to_status: 'issued', drone_id: pr.drone_id, items: issuedItemsMeta },
+      });
+      for (const alert of alerts) {
+        if (alert.createdNewDraft) {
+          await logAudit(client, {
+            actor: actorFromReq(req),
+            action: 'po.auto_draft_created',
+            entityType: 'purchase_order',
+            entityId: alert.autoDraftPoId,
+            entityLabel: alert.autoDraftPoNumber,
+            summary: `Auto-created draft PO ${alert.autoDraftPoNumber} for low stock part ${alert.partCode} (${alert.currentStock}/${alert.minStock})`,
+            metadata: { part_code: alert.partCode, current_stock: alert.currentStock, min_stock: alert.minStock, triggered_by_request: pr.request_number },
+          });
+        }
+      }
+
       return {
         part_request: updRes.rows[0],
         ledger_entries: ledgerEntries,
@@ -510,6 +570,7 @@ router.post(
 
     emitEvent('inventory:updated', { partIds: result.partIds });
     emitEvent('request:updated', { requestId: result.part_request.id, status: 'issued' });
+    emitAuditEvent('request.issued', 'part_request');
     for (const batId of result.updatedBatteryIds) {
       emitEvent('battery:updated', { batteryId: batId, status: 'issued' });
     }

@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { query } from '../../config/db';
+import { query, withTransaction } from '../../config/db';
 import { emitEvent } from '../../config/socket';
 import { requireAuth, requireRole } from '../../middleware/auth';
 import { asyncHandler } from '../../middleware/errorHandler';
 import { validateBody } from '../../middleware/validate';
+import { actorFromReq, diffFields, emitAuditEvent, logAudit } from '../../services/auditService';
 import { notFound } from '../../utils/errors';
 
 const router = Router();
@@ -44,21 +45,41 @@ router.post(
   validateBody(createSupplierSchema),
   asyncHandler(async (req, res) => {
     const data = req.body as z.infer<typeof createSupplierSchema>;
-    const result = await query(
-      `INSERT INTO suppliers (name, contact_name, email, phone, address, lead_time_days)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING *`,
-      [
-        data.name,
-        data.contact_name || null,
-        data.email || null,
-        data.phone || null,
-        data.address || null,
-        data.lead_time_days,
-      ]
-    );
-    emitEvent('supplier:updated', { supplierId: result.rows[0].id });
-    res.status(201).json({ supplier: result.rows[0] });
+    const supplier = await withTransaction(async (client) => {
+      const result = await client.query(
+        `INSERT INTO suppliers (name, contact_name, email, phone, address, lead_time_days)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING *`,
+        [
+          data.name,
+          data.contact_name || null,
+          data.email || null,
+          data.phone || null,
+          data.address || null,
+          data.lead_time_days,
+        ]
+      );
+      const created = result.rows[0];
+      await logAudit(client, {
+        actor: actorFromReq(req),
+        action: 'supplier.created',
+        entityType: 'supplier',
+        entityId: created.id,
+        entityLabel: created.name,
+        summary: `Added supplier ${created.name} (${created.lead_time_days}d lead time)`,
+        metadata: {
+          name: created.name,
+          contact_name: created.contact_name,
+          email: created.email,
+          phone: created.phone,
+          lead_time_days: created.lead_time_days,
+        },
+      });
+      return created;
+    });
+    emitEvent('supplier:updated', { supplierId: supplier.id });
+    emitAuditEvent('supplier.created', 'supplier');
+    res.status(201).json({ supplier });
   })
 );
 
@@ -78,24 +99,42 @@ router.patch(
       }
     }
 
-    if (fields.length === 0) {
-      const existing = await query(`SELECT * FROM suppliers WHERE id = $1`, [req.params.id]);
-      if (!existing.rows[0]) throw notFound('Supplier not found');
-      res.json({ supplier: existing.rows[0] });
-      return;
-    }
+    const { supplier, changed } = await withTransaction(async (client) => {
+      const existingRes = await client.query(`SELECT * FROM suppliers WHERE id = $1 FOR UPDATE`, [req.params.id]);
+      const before = existingRes.rows[0];
+      if (!before) throw notFound('Supplier not found');
 
-    values.push(req.params.id);
-    const result = await query(
-      `UPDATE suppliers SET ${fields.join(', ')}, updated_at = NOW()
-       WHERE id = $${values.length}
-       RETURNING *`,
-      values
-    );
+      if (fields.length === 0) {
+        return { supplier: before, changed: false };
+      }
 
-    if (!result.rows[0]) throw notFound('Supplier not found');
-    emitEvent('supplier:updated', { supplierId: result.rows[0].id });
-    res.json({ supplier: result.rows[0] });
+      values.push(req.params.id);
+      const result = await client.query(
+        `UPDATE suppliers SET ${fields.join(', ')}, updated_at = NOW()
+         WHERE id = $${values.length}
+         RETURNING *`,
+        values
+      );
+      const after = result.rows[0];
+      const changes = diffFields(before, after, ['name', 'contact_name', 'email', 'phone', 'address', 'lead_time_days']);
+      if (Object.keys(changes).length > 0) {
+        await logAudit(client, {
+          actor: actorFromReq(req),
+          action: 'supplier.updated',
+          entityType: 'supplier',
+          entityId: after.id,
+          entityLabel: after.name,
+          summary: `Updated supplier ${after.name} (${Object.keys(changes).join(', ')})`,
+          metadata: { changes },
+        });
+        return { supplier: after, changed: true };
+      }
+      return { supplier: after, changed: false };
+    });
+
+    emitEvent('supplier:updated', { supplierId: supplier.id });
+    if (changed) emitAuditEvent('supplier.updated', 'supplier');
+    res.json({ supplier });
   })
 );
 

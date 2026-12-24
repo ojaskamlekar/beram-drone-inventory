@@ -16,6 +16,7 @@ import partRequestsRoutes from './modules/partRequests/partRequests.routes';
 import batteriesRoutes from './modules/batteries/batteries.routes';
 import dashboardRoutes from './modules/dashboard/dashboard.routes';
 import reportsRoutes from './modules/reports/reports.routes';
+import auditRoutes from './modules/audit/audit.routes';
 
 export function createApp() {
   const app = express();
@@ -55,6 +56,7 @@ export function createApp() {
   app.use('/api/batteries', batteriesRoutes);
   app.use('/api/dashboard', dashboardRoutes);
   app.use('/api/reports', reportsRoutes);
+  app.use('/api/audit-logs', auditRoutes);
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'API endpoint not found', code: 'NOT_FOUND' });
