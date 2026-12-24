@@ -188,6 +188,31 @@ export interface PartRequest {
   rejected_at?: string | null;
 }
 
+export interface AuditLogEntry {
+  id: number;
+  actor_id: string | null;
+  actor_name: string | null;
+  actor_email: string | null;
+  actor_role: string | null;
+  action: string;
+  entity_type:
+    | 'auth'
+    | 'part'
+    | 'drone'
+    | 'supplier'
+    | 'purchase_order'
+    | 'part_request'
+    | 'stock_ledger'
+    | 'battery'
+    | 'report';
+  entity_id: string | null;
+  entity_label: string | null;
+  summary: string;
+  metadata: Record<string, unknown>;
+  ip_address: string | null;
+  created_at: string;
+}
+
 export interface DashboardData {
   kpis: {
     total_stock_value: number;

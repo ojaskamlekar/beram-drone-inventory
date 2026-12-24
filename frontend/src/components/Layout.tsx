@@ -6,14 +6,15 @@ import { useSocket } from '../context/SocketContext';
 import { roleLabel } from '../utils/format';
 
 const NAV_ITEMS = [
-  { to: '/', label: 'Dashboard', end: true },
-  { to: '/parts', label: 'Parts' },
-  { to: '/drones', label: 'Drones' },
-  { to: '/requests', label: 'Requests' },
-  { to: '/purchase-orders', label: 'Purchase Orders' },
-  { to: '/ledger', label: 'Ledger' },
-  { to: '/batteries', label: 'Batteries' },
-  { to: '/suppliers', label: 'Suppliers' },
+  { to: '/', label: 'Dashboard', end: true, roles: ['admin', 'store_manager', 'technician'] },
+  { to: '/parts', label: 'Parts', roles: ['admin', 'store_manager', 'technician'] },
+  { to: '/drones', label: 'Drones', roles: ['admin', 'store_manager', 'technician'] },
+  { to: '/requests', label: 'Requests', roles: ['admin', 'store_manager', 'technician'] },
+  { to: '/purchase-orders', label: 'Purchase Orders', roles: ['admin', 'store_manager', 'technician'] },
+  { to: '/ledger', label: 'Ledger', roles: ['admin', 'store_manager', 'technician'] },
+  { to: '/batteries', label: 'Batteries', roles: ['admin', 'store_manager', 'technician'] },
+  { to: '/suppliers', label: 'Suppliers', roles: ['admin', 'store_manager', 'technician'] },
+  { to: '/audit-log', label: 'Audit Log', roles: ['admin', 'store_manager'] },
 ];
 
 export const Layout: React.FC = () => {
@@ -58,7 +59,7 @@ export const Layout: React.FC = () => {
             </Link>
 
             <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-1 overflow-x-auto">
-              {NAV_ITEMS.map(({ to, label, end }) => (
+              {NAV_ITEMS.filter((item) => item.roles.includes(user?.role || '')).map(({ to, label, end }) => (
                 <NavLink
                   key={to}
                   to={to}
@@ -145,7 +146,7 @@ export const Layout: React.FC = () => {
             </div>
 
             <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-              {NAV_ITEMS.map(({ to, label, end }) => (
+              {NAV_ITEMS.filter((item) => item.roles.includes(user?.role || '')).map(({ to, label, end }) => (
                 <NavLink
                   key={to}
                   to={to}

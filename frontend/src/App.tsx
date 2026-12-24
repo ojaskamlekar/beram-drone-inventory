@@ -16,6 +16,7 @@ import { PurchaseOrderDetailPage } from './pages/PurchaseOrderDetailPage';
 import { PartRequestsPage } from './pages/PartRequestsPage';
 import { LedgerPage } from './pages/LedgerPage';
 import { BatteriesPage } from './pages/BatteriesPage';
+import { AuditLogPage } from './pages/AuditLogPage';
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, loading } = useAuth();
@@ -56,6 +57,7 @@ export default function App() {
                 <Route path="/requests" element={<PartRequestsPage />} />
                 <Route path="/ledger" element={<LedgerPage />} />
                 <Route path="/batteries" element={<BatteriesPage />} />
+                <Route path="/audit-log" element={<AuditLogPage />} />
               </Route>
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
