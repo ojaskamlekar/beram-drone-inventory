@@ -1,5 +1,7 @@
 # BeRam Drone Parts Inventory System
 
+[![CI](https://github.com/ojaskamlekar/beram-drone-inventory/actions/workflows/ci.yml/badge.svg)](https://github.com/ojaskamlekar/beram-drone-inventory/actions/workflows/ci.yml)
+
 Full-stack inventory management system built for **BeRam Pvt Ltd — Round 2 Full-Stack Developer Assignment**.
 
 Every spare part movement is recorded in an **immutable, append-only PostgreSQL stock ledger**. Stock can **never go below zero** (even under simultaneous concurrent requests), purchase orders support **partial receiving**, low-stock parts automatically generate a **single open draft PO**, and live updates propagate instantly over **Socket.IO**.
@@ -8,9 +10,12 @@ Every spare part movement is recorded in an **immutable, append-only PostgreSQL 
 
 ## Live Links & Demo Video
 
-- **Live App (Frontend):** `https://<your-vercel-url>.vercel.app` *(update after deploying)*
-- **Live API (Backend):** `https://<your-render-url>.onrender.com/api/health` *(update after deploying)*
+- **Live App (Frontend):** https://beram-drone-inventory.vercel.app
+- **Live API (Backend Health):** https://beram-backend-f1mm.onrender.com/api/health
+- **GitHub Repository:** https://github.com/ojaskamlekar/beram-drone-inventory
 - **Demo Video (3–5 min):** `<add Google Drive / unlisted YouTube link or commit demo.mp4 here>`
+
+> **Note:** The Render free-tier backend spins down after inactivity; the very first request after idle may take ~30–50 seconds to wake up.
 
 ---
 
